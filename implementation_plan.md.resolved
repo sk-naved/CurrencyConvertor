@@ -1,0 +1,66 @@
+# Currency Converter Platform Implementation Plan
+
+## Goal Description
+Build a scalable, robust full-stack currency conversion platform. The backend will be a C# ASP.NET Core API providing exchange rates and conversion capabilities using the public Frankfurter API. The frontend will be a React web application offering a modern, visually stunning user experience for converting currencies and viewing rates.
+
+## User Review Required
+> [!IMPORTANT]
+> - **Authentication**: I plan to create a basic `/auth/login` endpoint that produces a valid JWT token. This token will map to an administrative "User" role to satisfy the JWT and RBAC requirements without needing a full-blown identity provider like IdentityServer or Auth0. Let me know if you would prefer something else.
+> - **Pagination Strategy**: The Frankfurter API does not natively paginate historical rates (it returns an object of dates). I will fetch the full date range requested and apply in-memory skipping/taking (pagination) on the server side to satisfy the architectural requirement. 
+
+## Proposed Changes
+
+### Backend Components (C# / .NET 8)
+Workspace: `C:/Workspace/Teechnical task/CurrencyConverter.Api`
+
+#### 1. Core / Domain Layer
+- Define models: `CurrencyRate`, `ConversionResult`, `HistoricalRateResponse`.
+- Interfaces: `IExchangeRateProvider`, `ICurrencyConverterService`.
+- Exceptions: `UnsupportedCurrencyException`.
+
+#### 2. Infrastructure Layer
+- **Provider Factory**: `ExchangeRateProviderFactory` to serve different providers.
+- **Frankfurter Integration**: Add `FrankfurterProvider` that queries `https://api.frankfurter.app/`.
+- **Resilience**: Map `HttpClient` in `Program.cs` and add Polly policies (Retry with Exponential Backoff, Circuit Breaker).
+- **Caching**: Implement `IMemoryCache` decorator (`CachedExchangeRateProvider`) mapping over the underlying provider.
+
+#### 3. Application / API Layer
+- **Controllers**:
+  - `RatesController`: `GET /api/rates/latest` and `GET /api/rates/historical?startDate=&endDate=&page=&pageSize=`.
+  - `ConversionController`: `GET /api/convert?from=&to=&amount=`.
+  - `AuthController`: `POST /api/auth/login`.
+- **Middleware**:
+  - Exception Handling (to catch `UnsupportedCurrencyException` and return 400 Bad Request for TRY, PLN, THB, MXN).
+  - Observability mapping (IP, ClientId, Method, Path, StatusCode, ElapsedMs) using Serilog and specific request correlation IDs.
+- **Security & Limiting**:
+  - Add JWT Bearer Auth middleware.
+  - Add ASP.NET Core built-in Rate Limiting.
+
+### Frontend Components (React + Vite + TypeScript)
+Workspace: `C:/Workspace/Teechnical task/CurrencyConverter.Web`
+
+#### 1. Foundation & Architecture
+- Framework Setup: Vite with React swc & TypeScript.
+- Styling: Tailwind CSS for clean, lovable glassmorphic responsive design.
+- API Client: Axios (configured with interceptors to inject JWT token and catch specific errors/400).
+- State/Querying: React Query (Tanstack) to handle caching, loading states, and pagination handling out-of-the-box.
+
+#### 2. Views & Components
+- **Layout**: Clean header + navigation wrapper.
+- **Widgets**:
+  - `CurrencyConverter`: Inputs for Amount, From, To currencies. Validates and displays API errors nicely if user inputs TRY/PLN/THB/MXN.
+  - `LatestRates`: Table/grid displaying latest exchange rates for a chosen base.
+  - `HistoricalRates`: Date range picker + paginated table.
+
+## Verification Plan
+
+### Automated Tests
+1. **Backend Unit Tests**: Project `CurrencyConverter.Tests` using xUnit + Moq. Will test specific Service Logic, caching behavior, and error throwing. Run using `dotnet test`. Ziel: > 90% coverage.
+2. **Backend Integration Tests**: Will utilize `WebApplicationFactory` to spin up in-memory instances of the API and test endpoints (mocking the HTTP calls to Frankfurter).
+3. **Frontend Tests**: React Testing Library with Vitest to unit test the `CurrencyConverter` components (verifying UI handles the HTTP 400 error cleanly), run using `npm run test`.
+
+### Manual Verification
+1. Run backend locally (`dotnet run`). Launch swagger to manually try endpoint calls.
+2. Run frontend locally (`npm run dev`).
+3. Manually navigate the site and attempt to convert `EUR` to `TRY` to visibly observe the UX handling the rejection properly.
+4. Open the console/terminal to review Serilog outputs for Request Observability requirements (IP, Elapsed ms).
